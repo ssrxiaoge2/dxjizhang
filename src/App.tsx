@@ -1,12 +1,12 @@
 import { useState, useEffect, useMemo, useCallback } from 'react'
 import {
   Layout, Button, Modal, Form, Input, Select, DatePicker, message, Menu,
-  InputNumber, Space, Tag
+  InputNumber, Space, Tag, Tooltip
 } from 'antd'
 import {
   DeleteOutlined, UnorderedListOutlined, PieChartOutlined,
   EditOutlined, SearchOutlined, DownloadOutlined,
-  SettingOutlined, ClearOutlined
+  SettingOutlined, ClearOutlined, LockOutlined, PlusOutlined
 } from '@ant-design/icons'
 import dayjs, { Dayjs } from 'dayjs'
 import 'dayjs/locale/zh-cn'
@@ -28,9 +28,18 @@ const CHART_COLORS = [
   '#9ec9a0', '#b8d8ba'
 ]
 
+// 分类图标候选列表
+const EMOJI_OPTIONS = [
+  '🍜', '🚗', '🛒', '🏠', '🎮', '💊', '📚', '🎁', '💰', '📦',
+  '☕', '🍰', '💻', '📱', '👕', '💄', '🏃', '🐱', '🎵', '✈️',
+  '🏥', '🎓', '💼', '🔧', '🌱', '💝', '🌟', '🔥', '⚽', '🎯',
+  '🛍️', '🚌', '🏦', '📝', '🎨', '🍺', '👶', '💐', '🏠', '📊'
+]
+
 const menuItems = [
   { key: 'bill', icon: <UnorderedListOutlined />, label: '账单' },
-  { key: 'stats', icon: <PieChartOutlined />, label: '统计' }
+  { key: 'stats', icon: <PieChartOutlined />, label: '统计' },
+  { key: 'settings', icon: <SettingOutlined />, label: '设置' }
 ]
 
 function App() {
@@ -51,7 +60,17 @@ function App() {
   const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false)
   const [budgetForm] = Form.useForm()
 
-  useEffect(() => { loadExpenses(); loadBudget() }, [])
+  // 自定义分类状态
+  const [customCategories, setCustomCategories] = useState<CustomCategory[]>([])
+  const [isCategoryModalOpen, setIsCategoryModalOpen] = useState(false)
+  const [editingCategory, setEditingCategory] = useState<{
+    id?: string; type: 'l1' | 'l2'; parentL1?: string
+  } | null>(null)
+  const [categoryForm] = Form.useForm()
+  const [selectedEmoji, setSelectedEmoji] = useState('📦')
+  const [expandedL1, setExpandedL1] = useState<string | null>(null)
+
+  useEffect(() => { loadExpenses(); loadBudget(); loadCustomCategories() }, [])
 
   // ====== 数据加载 ======
 
@@ -69,6 +88,53 @@ function App() {
       setBudget(b)
     } catch { setBudget(null) }
   }
+
+  const loadCustomCategories = async () => {
+    try {
+      const data = await window.electronAPI.getCustomCategories()
+      setCustomCategories(data)
+    } catch { setCustomCategories([]) }
+  }
+
+  // 合并内置分类和自定义分类（供全 APP 使用）
+  const mergedCategories = useMemo((): MergedL1[] => {
+    const result: MergedL1[] = []
+
+    // 1. 内置 L1 分类
+    for (const builtin of categoryConfig.l1Categories) {
+      const l2s: MergedL2[] = builtin.l2Categories.map(name => ({
+        name, isBuiltin: true, customId: null
+      }))
+      // 追加属于该 L1 的自定义 L2
+      for (const cc of customCategories) {
+        if (cc.type === 'l2' && cc.parent_l1 === builtin.name) {
+          l2s.push({ name: cc.name, isBuiltin: false, customId: cc.id })
+        }
+      }
+      result.push({
+        name: builtin.name, icon: builtin.icon,
+        l2Categories: l2s, isBuiltin: true, customId: null
+      })
+    }
+
+    // 2. 自定义 L1 分类
+    for (const cc of customCategories) {
+      if (cc.type === 'l1') {
+        const l2s: MergedL2[] = []
+        for (const cc2 of customCategories) {
+          if (cc2.type === 'l2' && cc2.parent_l1 === cc.name) {
+            l2s.push({ name: cc2.name, isBuiltin: false, customId: cc2.id })
+          }
+        }
+        result.push({
+          name: cc.name, icon: cc.icon,
+          l2Categories: l2s, isBuiltin: false, customId: cc.id
+        })
+      }
+    }
+
+    return result
+  }, [customCategories])
 
   const doSearch = useCallback(async () => {
     if (!searchKeyword && !filterCategory) {
@@ -113,7 +179,7 @@ function App() {
     const map: Record<string, { icon: string; total: number; count: number }> = {}
     monthExpenses.forEach(e => {
       if (!map[e.category_l1]) {
-        const cat = categoryConfig.l1Categories.find(c => c.name === e.category_l1)
+        const cat = mergedCategories.find(c => c.name === e.category_l1)
         map[e.category_l1] = { icon: cat?.icon || '📦', total: 0, count: 0 }
       }
       map[e.category_l1].total += e.amount
@@ -229,8 +295,8 @@ function App() {
 
   const getL2Options = () => {
     if (!selectedL1) return []
-    const l1 = categoryConfig.l1Categories.find(c => c.name === selectedL1)
-    return l1 ? l1.l2Categories.map(name => ({ label: name, value: name })) : []
+    const l1 = mergedCategories.find(c => c.name === selectedL1)
+    return l1 ? l1.l2Categories.map(m => ({ label: m.name, value: m.name })) : []
   }
 
   const handleSubmit = async () => {
@@ -295,8 +361,74 @@ function App() {
     loadExpenses()
   }
 
+  // ====== 分类管理事件处理 ======
+
+  const openAddL1Modal = () => {
+    setEditingCategory({ type: 'l1' })
+    setSelectedEmoji('📦')
+    categoryForm.resetFields()
+    setIsCategoryModalOpen(true)
+  }
+
+  const openAddL2Modal = (parentL1: string) => {
+    setEditingCategory({ type: 'l2', parentL1 })
+    setSelectedEmoji('📦')
+    categoryForm.resetFields()
+    setIsCategoryModalOpen(true)
+  }
+
+  const openEditCategoryModal = (cat: {
+    id: string; type: 'l1' | 'l2'; name: string; icon: string; parentL1?: string
+  }) => {
+    setEditingCategory({ id: cat.id, type: cat.type, parentL1: cat.parentL1 })
+    setSelectedEmoji(cat.icon)
+    categoryForm.setFieldsValue({ name: cat.name })
+    setIsCategoryModalOpen(true)
+  }
+
+  const handleCategorySave = async () => {
+    try {
+      const values = await categoryForm.validateFields()
+      if (editingCategory?.id) {
+        await window.electronAPI.updateCustomCategory(editingCategory.id, {
+          name: values.name, icon: selectedEmoji
+        })
+        message.success('分类已更新！')
+      } else {
+        await window.electronAPI.addCustomCategory({
+          name: values.name,
+          icon: selectedEmoji,
+          type: editingCategory!.type,
+          parentL1: editingCategory!.parentL1 || null
+        })
+        message.success('分类已添加！')
+      }
+      setIsCategoryModalOpen(false)
+      setEditingCategory(null)
+      loadCustomCategories()
+    } catch (error: any) {
+      if (error?.errorFields) return
+      message.error('操作失败')
+    }
+  }
+
+  const handleCategoryDelete = async (id: string, name: string) => {
+    Modal.confirm({
+      title: '确认删除',
+      content: `确定要删除分类「${name}」吗？\n\n已有花销记录中的分类名称不会改变，但该分类将不再出现在选择列表中。`,
+      okText: '确认删除',
+      cancelText: '取消',
+      okButtonProps: { danger: true },
+      onOk: async () => {
+        await window.electronAPI.deleteCustomCategory(id)
+        message.success('分类已删除')
+        loadCustomCategories()
+      }
+    })
+  }
+
   const getCategoryIcon = (l1Name: string) => {
-    const cat = categoryConfig.l1Categories.find(c => c.name === l1Name)
+    const cat = mergedCategories.find(c => c.name === l1Name)
     return cat?.icon || '📦'
   }
 
@@ -324,7 +456,7 @@ function App() {
           onChange={v => setFilterCategory(v)}
           allowClear
           style={{ width: 150 }}
-          options={categoryConfig.l1Categories.map(c => ({
+          options={mergedCategories.map(c => ({
             label: `${c.icon} ${c.name}`, value: c.name
           }))}
         />
@@ -544,6 +676,126 @@ function App() {
     </div>
   )
 
+  // ====== 渲染：设置视图（分类管理） ======
+  const renderSettingsView = () => (
+    <div className="app-content">
+      <div style={{ maxWidth: 700, margin: '0 auto' }}>
+        <div style={{
+          display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 24
+        }}>
+          <h3 style={{ margin: 0, color: '#333' }}>分类管理</h3>
+          <Button type="primary" onClick={openAddL1Modal}
+            style={{ background: '#4f6f52', borderColor: '#4f6f52' }}>
+            添加大类
+          </Button>
+        </div>
+
+        <div style={{ color: '#999', fontSize: 13, marginBottom: 16 }}>
+          🔒 标记表示预设分类，不可修改或删除。你可以添加新的分类，或在任意大类下添加小类。
+        </div>
+
+        {mergedCategories.map(l1 => (
+          <div key={l1.name} style={{
+            background: '#fff', borderRadius: 12,
+            boxShadow: '0 1px 4px rgba(0,0,0,0.06)', marginBottom: 12,
+            overflow: 'hidden'
+          }}>
+            {/* L1 大类行 */}
+            <div style={{
+              display: 'flex', alignItems: 'center', padding: '14px 20px',
+              cursor: 'pointer',
+              background: expandedL1 === l1.name ? '#f9faf9' : '#fff',
+              borderBottom: expandedL1 === l1.name ? '1px solid #f0f0f0' : 'none'
+            }} onClick={() => setExpandedL1(expandedL1 === l1.name ? null : l1.name)}>
+              <span style={{ fontSize: 22, marginRight: 12 }}>{l1.icon}</span>
+              <span style={{ flex: 1, fontSize: 15, fontWeight: 500, color: '#333' }}>
+                {l1.name}
+              </span>
+              {l1.isBuiltin ? (
+                <Tooltip title="预设分类，不可修改">
+                  <Tag icon={<LockOutlined />} style={{
+                    border: 'none', background: '#f5f5f5', color: '#999',
+                    fontSize: 12, padding: '2px 8px', borderRadius: 4
+                  }}>预设</Tag>
+                </Tooltip>
+              ) : (
+                <Space size={4} onClick={e => e.stopPropagation()}>
+                  <Button type="text" size="small"
+                    icon={<EditOutlined style={{ fontSize: 13, color: '#999' }} />}
+                    onClick={() => openEditCategoryModal({
+                      id: l1.customId!, type: 'l1',
+                      name: l1.name, icon: l1.icon
+                    })} />
+                  <Button type="text" size="small"
+                    icon={<DeleteOutlined style={{ fontSize: 13, color: '#e74c3c' }} />}
+                    onClick={() => handleCategoryDelete(l1.customId!, l1.name)} />
+                </Space>
+              )}
+              <span style={{
+                marginLeft: 12, fontSize: 18, color: '#bbb',
+                transform: expandedL1 === l1.name ? 'rotate(90deg)' : 'rotate(0deg)',
+                transition: 'transform 0.2s'
+              }}>›</span>
+            </div>
+
+            {/* L2 小类列表 */}
+            {expandedL1 === l1.name && (
+              <div style={{ padding: '8px 20px 16px' }}>
+                {l1.l2Categories.length === 0 ? (
+                  <div style={{ color: '#ccc', fontSize: 13, padding: '8px 0', textAlign: 'center' }}>
+                    暂无小类
+                  </div>
+                ) : (
+                  l1.l2Categories.map(l2 => (
+                    <div key={l2.name} style={{
+                      display: 'flex', alignItems: 'center',
+                      padding: '8px 0 8px 34px', fontSize: 14
+                    }}>
+                      <span style={{ flex: 1, color: '#555' }}>{l2.name}</span>
+                      {l2.isBuiltin ? (
+                        <Tag style={{
+                          border: 'none', background: '#f5f5f5', color: '#bbb',
+                          fontSize: 11, padding: '0 6px', borderRadius: 3
+                        }}>预设</Tag>
+                      ) : (
+                        <Space size={4}>
+                          <Button type="text" size="small"
+                            icon={<EditOutlined style={{ fontSize: 12, color: '#999' }} />}
+                            onClick={() => openEditCategoryModal({
+                              id: l2.customId!, type: 'l2',
+                              name: l2.name, icon: '', parentL1: l1.name
+                            })} />
+                          <Button type="text" size="small"
+                            icon={<DeleteOutlined style={{ fontSize: 12, color: '#e74c3c' }} />}
+                            onClick={() => handleCategoryDelete(l2.customId!, l2.name)} />
+                        </Space>
+                      )}
+                    </div>
+                  ))
+                )}
+                <div style={{ padding: '4px 0 4px 34px' }}>
+                  <Button type="dashed" size="small"
+                    icon={<PlusOutlined />}
+                    onClick={() => openAddL2Modal(l1.name)}
+                    style={{ color: '#4f6f52', borderColor: '#c5d5c7' }}>
+                    添加小类
+                  </Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+
+        {mergedCategories.length === 0 && (
+          <div style={{ textAlign: 'center', paddingTop: 80, color: '#ccc' }}>
+            <div style={{ fontSize: 48 }}>📂</div>
+            <div style={{ fontSize: 14, marginTop: 8 }}>暂无分类数据</div>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+
   return (
     <div className="app-layout">
       {/* 顶部导航 */}
@@ -570,9 +822,12 @@ function App() {
         </div>
 
         {/* 主内容区 */}
-        {currentView === 'bill' ? renderBillView() : renderStatsView()}
+        {currentView === 'bill' ? renderBillView() :
+         currentView === 'stats' ? renderStatsView() :
+         renderSettingsView()}
 
-        {/* 右侧统计面板 */}
+        {/* 右侧统计面板（设置页隐藏） */}
+        {currentView !== 'settings' && (
         <div className="app-stat-panel">
           <div className="stat-total">
             <div className="stat-total-label">{currentMonth.format('M月')} 支出</div>
@@ -636,6 +891,7 @@ function App() {
             </div>
           )}
         </div>
+        )}
       </div>
 
       {/* 记一笔弹窗 */}
@@ -661,7 +917,7 @@ function App() {
           <Form.Item name="categoryL1" label="一级分类"
             rules={[{ required: true, message: '请选择一级分类' }]}>
             <Select placeholder="请选择" onChange={handleL1Change}
-              options={categoryConfig.l1Categories.map(c => ({
+              options={mergedCategories.map(c => ({
                 label: `${c.icon} ${c.name}`, value: c.name
               }))} />
           </Form.Item>
@@ -709,6 +965,68 @@ function App() {
           {budget && (
             <div style={{ color: '#999', fontSize: 12 }}>
               当前预算：¥{budget.amount}（设置于 {dayjs(budget.updated_at).format('M月D日 HH:mm')}）
+            </div>
+          )}
+        </Form>
+      </Modal>
+
+      {/* 分类编辑弹窗 */}
+      <Modal
+        title={editingCategory?.id ? '编辑分类' : '添加分类'}
+        open={isCategoryModalOpen}
+        onCancel={() => { setIsCategoryModalOpen(false); setEditingCategory(null) }}
+        onOk={handleCategorySave}
+        okText="保存"
+        cancelText="取消"
+        destroyOnClose
+      >
+        <Form form={categoryForm} layout="vertical" style={{ marginTop: 16 }}>
+          <Form.Item name="name" label="分类名称"
+            rules={[
+              { required: true, message: '请输入分类名称' },
+              { max: 10, message: '分类名称最多10个字' }
+            ]}>
+            <Input placeholder="例如：日料" maxLength={10} />
+          </Form.Item>
+
+          {/* 仅 L1 分类或编辑 L1 时显示图标选择 */}
+          {(editingCategory?.type === 'l1' || (editingCategory?.id && editingCategory?.type === 'l1')) && (
+            <Form.Item label="选择图标">
+              <div style={{
+                display: 'grid', gridTemplateColumns: 'repeat(10, 1fr)',
+                gap: 6, maxHeight: 160, overflowY: 'auto',
+                padding: '8px', background: '#fafafa', borderRadius: 8
+              }}>
+                {EMOJI_OPTIONS.map(emoji => (
+                  <div key={emoji} onClick={() => setSelectedEmoji(emoji)} style={{
+                    fontSize: 22, textAlign: 'center', padding: '4px 2px',
+                    cursor: 'pointer', borderRadius: 6,
+                    background: selectedEmoji === emoji ? '#e6f0e7' : 'transparent',
+                    border: selectedEmoji === emoji ? '2px solid #4f6f52' : '2px solid transparent',
+                    transition: 'all 0.15s'
+                  }}>{emoji}</div>
+                ))}
+              </div>
+              <div style={{ marginTop: 8, fontSize: 13, color: '#999' }}>
+                当前选择：<span style={{ fontSize: 18 }}>{selectedEmoji}</span>
+              </div>
+            </Form.Item>
+          )}
+
+          {editingCategory?.type === 'l2' && editingCategory?.parentL1 && (
+            <div style={{ color: '#999', fontSize: 13, marginBottom: 8 }}>
+              所属大类：{editingCategory.parentL1}
+              {!editingCategory?.id && (
+                <span style={{ marginLeft: 8, fontSize: 12, color: '#bbb' }}>
+                  （小类将添加到此大类下）
+                </span>
+              )}
+            </div>
+          )}
+
+          {editingCategory?.type === 'l1' && !editingCategory?.id && (
+            <div style={{ color: '#999', fontSize: 13, marginBottom: 8 }}>
+              创建大类后，你可以在该大类下添加小类。
             </div>
           )}
         </Form>

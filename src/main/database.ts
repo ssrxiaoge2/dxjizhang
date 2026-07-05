@@ -50,6 +50,18 @@ export async function initDatabase(): Promise<void> {
 
   db.run(`CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(date)`)
 
+  // 自定义分类表（用户新增的分类）
+  db.run(`
+    CREATE TABLE IF NOT EXISTS custom_categories (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      icon TEXT DEFAULT '📦',
+      type TEXT NOT NULL,
+      parent_l1 TEXT,
+      created_at TEXT NOT NULL
+    )
+  `)
+
   // 预算表（每月一条，月份格式 YYYY-MM）
   db.run(`
     CREATE TABLE IF NOT EXISTS budgets (
@@ -178,6 +190,60 @@ export function getDatabase() {
         categoryBreakdown: rows,
         recordCount: rows.reduce((s, r) => s + r.count, 0)
       }
+    },
+
+    // ====== 自定义分类 CRUD ======
+
+    getCustomCategories() {
+      return rowsToObjects(db!.exec(
+        'SELECT * FROM custom_categories ORDER BY created_at ASC'
+      )) as Array<{
+        id: string; name: string; icon: string; type: string
+        parent_l1: string | null; created_at: string
+      }>
+    },
+
+    addCustomCategory(params: {
+      name: string; icon: string; type: string; parentL1: string | null
+    }) {
+      const id = `cat_${uuidv4().replace(/-/g, '').slice(0, 12)}`
+      const createdAt = new Date().toISOString()
+      db!.run(
+        `INSERT INTO custom_categories (id, name, icon, type, parent_l1, created_at)
+         VALUES (?, ?, ?, ?, ?, ?)`,
+        [id, params.name, params.icon, params.type, params.parentL1, createdAt]
+      )
+      saveToDisk()
+      return { id, ...params, createdAt }
+    },
+
+    updateCustomCategory(id: string, params: { name: string; icon: string }) {
+      db!.run(
+        'UPDATE custom_categories SET name = ?, icon = ? WHERE id = ?',
+        [params.name, params.icon, id]
+      )
+      const changes = db!.getRowsModified()
+      saveToDisk()
+      return changes > 0
+    },
+
+    deleteCustomCategory(id: string) {
+      // 先查出这个分类的信息
+      const results = db!.exec('SELECT * FROM custom_categories WHERE id = ?', [id])
+      if (results.length === 0 || results[0].values.length === 0) return false
+
+      const cat = rowsToObjects(results)[0] as {
+        id: string; name: string; type: string; parent_l1: string | null
+      }
+
+      if (cat.type === 'l1') {
+        // 删除该 L1 下的所有 L2 子分类
+        db!.run('DELETE FROM custom_categories WHERE parent_l1 = ?', [cat.name])
+      }
+
+      db!.run('DELETE FROM custom_categories WHERE id = ?', [id])
+      saveToDisk()
+      return true
     },
 
     // ====== 预算 CRUD ======

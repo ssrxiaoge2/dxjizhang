@@ -54,6 +54,20 @@ function registerIpcHandlers() {
     db.setBudget(month, amount)
   )
 
+  // ====== 自定义分类 ======
+
+  ipcMain.handle('category:getCustom', async () => db.getCustomCategories())
+
+  ipcMain.handle('category:add', async (_event, params: {
+    name: string; icon: string; type: string; parentL1: string | null
+  }) => db.addCustomCategory(params))
+
+  ipcMain.handle('category:update', async (_event, id: string, params: {
+    name: string; icon: string
+  }) => db.updateCustomCategory(id, params))
+
+  ipcMain.handle('category:delete', async (_event, id: string) => db.deleteCustomCategory(id))
+
   // ====== CSV 导出 ======
 
   ipcMain.handle('export:csv', async () => {

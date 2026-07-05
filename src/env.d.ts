@@ -21,6 +21,14 @@ interface ElectronAPI {
 
   // 导出
   exportCsv: () => Promise<{ success: boolean; canceled?: boolean; count?: number; error?: string }>
+
+  // 自定义分类
+  getCustomCategories: () => Promise<CustomCategory[]>
+  addCustomCategory: (params: {
+    name: string; icon: string; type: string; parentL1: string | null
+  }) => Promise<CustomCategory>
+  updateCustomCategory: (id: string, params: { name: string; icon: string }) => Promise<boolean>
+  deleteCustomCategory: (id: string) => Promise<boolean>
 }
 
 /** 预算记录 */
@@ -64,6 +72,31 @@ interface L1Category {
 /** 分类配置 */
 interface CategoryConfig {
   l1Categories: L1Category[]
+}
+
+/** 自定义分类（用户创建的分类） */
+interface CustomCategory {
+  id: string
+  name: string
+  icon: string
+  type: 'l1' | 'l2'
+  parent_l1: string | null
+  created_at: string
+}
+
+/** 合并后的分类（用于 UI 展示，标注是否为预设） */
+interface MergedL2 {
+  name: string
+  isBuiltin: boolean
+  customId: string | null
+}
+
+interface MergedL1 {
+  name: string
+  icon: string
+  l2Categories: MergedL2[]
+  isBuiltin: boolean
+  customId: string | null
 }
 
 interface Window {

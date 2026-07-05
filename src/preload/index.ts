@@ -25,5 +25,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('budget:set', month, amount),
 
   // 导出
-  exportCsv: () => ipcRenderer.invoke('export:csv')
+  exportCsv: () => ipcRenderer.invoke('export:csv'),
+
+  // 自定义分类
+  getCustomCategories: () => ipcRenderer.invoke('category:getCustom'),
+  addCustomCategory: (params: {
+    name: string; icon: string; type: string; parentL1: string | null
+  }) => ipcRenderer.invoke('category:add', params),
+  updateCustomCategory: (id: string, params: { name: string; icon: string }) =>
+    ipcRenderer.invoke('category:update', id, params),
+  deleteCustomCategory: (id: string) => ipcRenderer.invoke('category:delete', id)
 })

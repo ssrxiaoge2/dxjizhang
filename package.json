@@ -1,0 +1,87 @@
+{
+  "name": "clove-accounting",
+  "version": "1.0.0",
+  "description": "丁香记账 - 极简个人记账工具",
+  "author": "丁香记账",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite build && node scripts/fix-sqljs.js && electron-vite dev",
+    "build": "electron-vite build && node scripts/fix-sqljs.js",
+    "preview": "electron-vite preview",
+    "start": "electron .",
+    "pack:win": "npm run build && electron-builder --win",
+    "pack:mac": "npm run build && electron-builder --mac",
+    "pack:all": "npm run build && electron-builder --win --mac"
+  },
+  "build": {
+    "appId": "com.clove.accounting",
+    "productName": "丁香记账",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "package.json"
+    ],
+    "asarUnpack": [
+      "out/main/sql-wasm.wasm"
+    ],
+    "extraResources": [
+      {
+        "from": "out/main/sql-wasm.wasm",
+        "to": "sql-wasm.wasm"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        }
+      ],
+      "icon": "resources/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "shortcutName": "丁香记账"
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": ["x64", "arm64"]
+        }
+      ],
+      "icon": "resources/icon.png",
+      "category": "public.app-category.finance"
+    },
+    "dmg": {
+      "title": "丁香记账"
+    }
+  },
+  "dependencies": {
+    "@ant-design/icons": "^5.5.0",
+    "antd": "^5.22.0",
+    "dayjs": "^1.11.13",
+    "echarts": "^5.5.1",
+    "echarts-for-react": "^3.0.2",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "sql.js": "^1.11.0",
+    "uuid": "^10.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@types/uuid": "^10.0.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.2.0",
+    "electron-builder": "^26.15.3",
+    "electron-vite": "^2.3.0",
+    "typescript": "^5.6.3",
+    "vite": "^5.4.0"
+  }
+}
